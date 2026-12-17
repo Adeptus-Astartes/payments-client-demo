@@ -11,6 +11,6 @@ function createClient() {
 
 const globalForDb = globalThis as typeof globalThis & { db?: PrismaClient }
 
-export const db = globalForDb.db ?? createClient()
-
-if (process.env.NODE_ENV !== 'production') globalForDb.db = db
+export function getDb() {
+  return globalForDb.db ??= createClient()
+}

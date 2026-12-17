@@ -7,16 +7,18 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "oxlint src prisma.config.ts --ignore-pattern src/generated",
+    "lint": "oxlint src tests prisma.config.ts --ignore-pattern src/generated",
     "typecheck": "next typegen && tsc --noEmit",
     "postinstall": "prisma generate",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
-    "db:dev": "prisma migrate dev"
+    "db:dev": "prisma migrate dev",
+    "test:auth": "npm run build && sh tests/auth.sh"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
+    "better-auth": "^1.7.30",
     "dotenv": "^18.0.10",
     "next": "^16.5.3",
     "pg": "^8.23.1",
