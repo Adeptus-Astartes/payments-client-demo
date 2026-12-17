@@ -23,3 +23,9 @@ next-env.d.ts
 *.njsproj
 *.sln
 *.sw?
+
+# Local configuration and generated Prisma client
+.env
+.env.*
+!.env.example
+/src/generated/prisma/
