@@ -1,5 +1,6 @@
 import 'server-only'
 import { isIP } from 'node:net'
+import { createdOrder, order, quote } from './orders'
 import { issuePaymentsToken, paymentsIssuer } from './payments-jwt'
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -13,7 +14,10 @@ function failure(status: number, code: string, retryAfter?: string | null) {
   return Response.json({ code }, { status, headers })
 }
 
-async function submitBody(request: Request) {
+const inputFields = { payments: 'orderId', orders: 'checkoutId', checkouts: 'productId' } as const
+type Resource = keyof typeof inputFields
+
+async function submitBody(request: Request, resource: Resource) {
   const reader = request.body?.getReader()
   if (!reader) return null
   const bytes = new Uint8Array(1024)
@@ -32,16 +36,21 @@ async function submitBody(request: Request) {
     const raw = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, size))
     const input = JSON.parse(raw)
     // Keep the original JSON so Spring's strict parser can detect duplicate keys.
-    if (typeof input?.orderId === 'string' && uuid.test(input.orderId) && Object.keys(input).length === 1) {
-      return raw
-    }
+    const value = input?.[inputFields[resource]]
+    if (typeof value !== 'string' || Object.keys(input).length !== 1) return null
+    const valid = resource === 'checkouts' ? /^[a-z0-9-]{1,64}$/.test(value) : uuid.test(value)
+    return valid ? raw : null
   } catch {
     // Invalid UTF-8 or JSON.
   }
   return null
 }
 
-export async function paymentRequest(request: Request, id?: string) {
+export function paymentRequest(request: Request, id?: string) {
+  return checkoutRequest(request, 'payments', id)
+}
+
+export async function checkoutRequest(request: Request, resource: Resource, id?: string) {
   const submitting = id === undefined
   if (submitting && request.headers.get('origin') !== paymentsIssuer()) {
     return failure(403, 'INVALID_ORIGIN')
@@ -61,15 +70,17 @@ export async function paymentRequest(request: Request, id?: string) {
   if (submitting) {
     const type = request.headers.get('content-type')?.split(';')[0].trim().toLowerCase()
     if (type !== 'application/json') return failure(415, 'UNSUPPORTED_MEDIA_TYPE')
-    const key = request.headers.get('idempotency-key')
-    if (!key || !keyV4.test(key)) return failure(400, 'INVALID_IDEMPOTENCY_KEY')
-    const raw = await submitBody(request)
+    if (resource === 'payments') {
+      const key = request.headers.get('idempotency-key')
+      if (!key || !keyV4.test(key)) return failure(400, 'INVALID_IDEMPOTENCY_KEY')
+      headers.set('Idempotency-Key', key)
+    }
+    const raw = await submitBody(request, resource)
     if (!raw) return failure(400, 'INVALID_ORDER')
     body = raw
     headers.set('Content-Type', 'application/json')
-    headers.set('Idempotency-Key', key)
   } else if (!uuid.test(id)) {
-    return failure(400, 'INVALID_PAYMENT_ID')
+    return failure(400, resource === 'payments' ? 'INVALID_PAYMENT_ID' : 'INVALID_ID')
   }
 
   const origin = process.env.PAYMENTS_API_URL ?? 'http://127.0.0.1:8081'
@@ -79,18 +90,18 @@ export async function paymentRequest(request: Request, id?: string) {
   }
   const signal = AbortSignal.timeout(timeout)
   try {
-    const path = submitting ? '/v1/payments' : '/v1/payments/' + id
+    const path = '/v1/' + resource + (submitting ? '' : '/' + id)
     const response = await fetch(new URL(path, origin), {
       method: submitting ? 'POST' : 'GET',
       headers, body, signal, cache: 'no-store', redirect: 'error',
     })
-    return await paymentResponse(response, id)
+    return await checkoutResponse(response, resource, id)
   } catch {
     return signal.aborted ? failure(504, 'PAYMENTS_TIMEOUT') : failure(502, 'PAYMENTS_UNAVAILABLE')
   }
 }
 
-async function paymentResponse(response: Response, id?: string) {
+async function checkoutResponse(response: Response, resource: Resource, id?: string) {
   const { status } = response
   if (!response.ok) {
     const retryAfter = response.headers.get('retry-after')
@@ -107,6 +118,16 @@ async function paymentResponse(response: Response, id?: string) {
   }
 
   const result = await response.json()
+  if (resource !== 'payments') {
+    const schema = resource === 'checkouts' ? quote : id ? order : createdOrder
+    const parsed = schema.safeParse(result)
+    const expected = resource === 'checkouts' && !id ? 201 : 200
+    if (!parsed.success || status !== expected ||
+        (id && result[resource === 'checkouts' ? 'checkoutId' : 'orderId'] !== id.toLowerCase())) {
+      return failure(502, 'INVALID_PAYMENTS_RESPONSE')
+    }
+    return Response.json(parsed.data, { status, headers: noStore })
+  }
   const paymentId = result?.paymentId
   if (typeof paymentId === 'string' && uuid.test(paymentId)) {
     if (!id && status === 202 && result.statusUrl === '/v1/payments/' + paymentId) {

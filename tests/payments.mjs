@@ -93,9 +93,7 @@ export async function verifyPayments(identity, token, owner, cookie) {
     assert.deepEqual(await status.json(), { paymentId: payment, status: 'CREATING' })
     assert.equal((await submit(foreign.order)).status, 404)
     assert.equal((await fetch(api + '/' + foreign.payment, { headers: { cookie } })).status, 404)
-    const payable = randomUUID()
-    await db.query(`INSERT INTO orders (id, user_id, checkout_id, line_items, total_minor, currency, expires_at)
-      VALUES ($1, $2, gen_random_uuid(), '[{"quantity":1}]', 1200, 'USD', now() + interval '1 hour')`, [payable, owner])
+    const payable = await verifyOrders(db, cookie, owner, foreign.order)
     const conflict = await submit(payable)
     assert.equal(conflict.status, 409)
     assert.deepEqual(await conflict.json(), { code: 'IDEMPOTENCY_KEY_REUSED' })
@@ -124,4 +122,49 @@ async function seedPayment(db, buyer) {
   await db.query(`INSERT INTO provider_operations (payment_id, operation, provider_key, request_parameters)
     VALUES ($1, 'CREATE', $2, '{}')`, [payment, randomUUID()])
   return { payment, order }
+}
+
+async function verifyOrders(db, cookie, buyer, foreignOrder) {
+  const origin = process.env.BETTER_AUTH_URL
+  const post = (path, body, extraHeaders) => fetch(origin + '/api/' + path, {
+    method: 'POST',
+    headers: { cookie, origin, 'Content-Type': 'application/json', ...extraHeaders },
+    body: JSON.stringify(body),
+  })
+  const get = path => fetch(origin + '/api/' + path, { headers: { cookie } })
+  const product = { productId: 'studio-hour' }
+  assert.equal((await post('checkouts', product, { cookie: '' })).status, 401)
+  assert.equal((await post('checkouts', product, { origin: 'https://other.invalid' })).status, 403)
+  assert.equal((await post('checkouts', { ...product, totalMinor: 1 })).status, 400)
+  const start = await post('checkouts', product)
+  assert.equal(start.status, 201)
+  const quote = await start.json()
+  assert.equal(quote.orderId, null)
+  assert.equal(quote.totalMinor, 4900)
+  assert.equal(quote.currency, 'USD')
+  const checkout = { checkoutId: quote.checkoutId }
+  assert.equal((await post('orders', { ...checkout, userId: buyer })).status, 400)
+  assert.equal((await post('orders', checkout, { origin: 'https://other.invalid' })).status, 403)
+  assert.equal((await get('orders/' + foreignOrder)).status, 404)
+
+  // A new catalog price must not alter a quote the buyer has already seen.
+  await db.query("UPDATE products SET unit_minor = 5100 WHERE id = 'studio-hour'")
+  const first = await post('orders', checkout)
+  assert.equal(first.status, 200)
+  await first.body.cancel()
+  const restored = await (await get('checkouts/' + quote.checkoutId)).json()
+  const { orderId } = await (await post('orders', checkout)).json()
+  assert.equal(restored.orderId, orderId)
+  const summary = await get('orders/' + orderId)
+  assert.match(summary.headers.get('cache-control'), /no-store/)
+  assert.deepEqual(await summary.json(), {
+    orderId, description: 'Studio session, 1 hour', totalMinor: 4900, currency: 'USD',
+    expiresAt: quote.expiresAt, status: 'PAYABLE',
+  })
+  const saved = await db.query('SELECT user_id, line_items FROM orders WHERE checkout_id = $1', [quote.checkoutId])
+  assert.equal(saved.rowCount, 1)
+  assert.equal(saved.rows[0].user_id, buyer)
+  assert.equal(saved.rows[0].line_items[0].unitMinor, 4900)
+  assert.equal((await (await post('checkouts', product)).json()).totalMinor, 5100)
+  return orderId
 }

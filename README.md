@@ -1,9 +1,9 @@
 # Payments client demo
 
 This Next.js app uses Better Auth and PostgreSQL for email and password
-authentication. The invoice on `/` is public. Opening `/checkout` while signed
-out takes you to sign-in. Registration also signs you in. The Pay button
-simulates success in memory and makes no payment request.
+authentication. Select the studio session on `/` and sign in to review its
+price. **Create order** saves the order and displays its ID and status.
+Checkout does not charge the buyer.
 
 ## Local development
 
@@ -89,6 +89,26 @@ It discovers the RS256 public key through `/.well-known/openid-configuration`
 and `/.well-known/jwks.json`. The app publishes one active key. Replacing it
 can invalidate outstanding tokens. There is no browser token endpoint.
 
+## Checkout and orders
+
+Start the Spring service with its PostgreSQL database and configured rate
+limiter. Spring applies the V2 migration at startup. The migration seeds one
+hour of studio time at 4900 USD cents. Configure JWT signing as above.
+The public product link has no embedded price. Checkout requires both servers.
+
+| Next.js route | Spring route | Request or result |
+| --- | --- | --- |
+| `POST /api/checkouts` | `POST /v1/checkouts` | Send `{"productId":"studio-hour"}` for a 30-minute price quote. |
+| `GET /api/checkouts/{id}` | `GET /v1/checkouts/{id}` | Resume the quote and find an existing order ID. |
+| `POST /api/orders` | `POST /v1/orders` | Send only `{"checkoutId":"<uuid>"}`. Retries return the same order ID. |
+| `GET /api/orders/{id}` | `GET /v1/orders/{id}` | Read the buyer's description, total in minor units, currency, expiry and order status. |
+
+The tab stores the server-issued checkout ID in session storage per buyer
+before order submission. Reloading recovers the order even if its first
+response was lost. A new tab can start a separate checkout. Expired quotes
+require a fresh price review. Payment idempotency keys are independent of
+checkout IDs.
+
 ## Payments API
 
 Next.js resolves the buyer from the session cookie and calls Spring with a
@@ -105,9 +125,9 @@ and can be set with `PAYMENTS_API_TIMEOUT_MS`. Use HTTPS outside local developme
   the same buyer, order and key. Spring conflict codes and `Retry-After`
   are preserved. The server does not automatically retry submissions.
 
-The checkout UI still simulates payment. New payable orders require Spring's
-checkout provider, which is not yet configured. Existing pending payments can
-be submitted again and queried through these routes.
+The UI stops at the order summary. Payment submission for a new payable
+order still requires Spring's checkout provider. Until it is configured,
+that request returns 503.
 
 ### Client addresses for rate limiting
 
@@ -116,7 +136,7 @@ Next.js connection address, so buyers share an IP bucket. Enable this setting
 only when direct access to Next.js is blocked and a trusted proxy overwrites
 `X-Real-IP` with the actual client address. In that mode Next.js requires
 one valid IP and signs it as `client_ip`. Spring uses the signed claim and
-ignores raw forwarding headers. This setting only affects payment requests.
+ignores raw forwarding headers. This setting applies to checkout, order and payment requests.
 
 ### Spring integration test
 
@@ -129,7 +149,7 @@ PAYMENTS_TEST_JAR=../payments-system/target/payments-system-0.0.1-SNAPSHOT.jar n
 
 This starts Spring on loopback port 3428 with its own disposable database and
 a stub rate limiter. It verifies ownership, rejection of invalid tokens,
-signed IP forwarding, replay of a seeded pending payment, conflicts, throttling
+quote pricing, order recovery, signed IP forwarding, payment replay, conflicts, throttling
 and checkout unavailability. Without the jar, the suite still checks JWTs
 against the live Next.js JWKS and uses a mock payments service on port 3428
 to test the routes, including timeout handling and response filtering.
