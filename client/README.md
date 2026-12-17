@@ -1,16 +1,25 @@
-# React + Vite
+# Payments client demo
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+This Next.js App Router demo uses TypeScript and Tailwind CSS. The invoice on
+`/` links to `/checkout`. The Pay button simulates success in memory. Refreshing
+the page resets it. No payment API or credentials are required.
 
-Currently, two official plugins are available:
+## Local development
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Use Node.js 24 and run these commands from `client/`.
 
-## React Compiler
+```sh
+npm ci
+npm run dev
+```
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+Open [localhost:3000](http://localhost:3000).
 
-## Expanding the Oxlint configuration
+## Checks and production preview
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+```sh
+npm run lint
+npm run typecheck
+npm run build
+npm start
+```
