@@ -16,6 +16,9 @@ export DATABASE_URL="postgresql://postgres:auth_test@$address/postgres"
 export BETTER_AUTH_SECRET="$secret"
 export BETTER_AUTH_URL=http://127.0.0.1:3427
 export PAYMENTS_JWT_AUDIENCE=payments
+export PAYMENTS_API_URL=http://127.0.0.1:3428
+export PAYMENTS_API_TIMEOUT_MS=2000
+export PAYMENTS_TRUST_PROXY=false
 key=$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null |
   openssl pkcs8 -topk8 -nocrypt -outform DER | openssl base64 -A)
 test -n "$key"

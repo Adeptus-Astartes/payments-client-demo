@@ -89,6 +89,35 @@ It discovers the RS256 public key through `/.well-known/openid-configuration`
 and `/.well-known/jwks.json`. The app publishes one active key. Replacing it
 can invalidate outstanding tokens. There is no browser token endpoint.
 
+## Payments API
+
+Next.js resolves the buyer from the session cookie and calls Spring with a
+short-lived bearer token. Set `PAYMENTS_API_URL` to the server-side origin
+(default `http://127.0.0.1:8081`). The upstream timeout defaults to 5000 ms
+and can be set with `PAYMENTS_API_TIMEOUT_MS`. Use HTTPS outside local development.
+
+- `POST /api/payments` requires the configured browser origin, a UUIDv4
+  `Idempotency-Key`, and an application/json body containing only `orderId`
+  (a UUID). On `202`, use the returned `statusUrl` to read the payment.
+- `GET /api/payments/{id}` returns the payment ID and current status.
+  Only `PAID` confirms success.
+- A `504` timeout or lost response leaves the outcome unknown. Retry with
+  the same buyer, order and key. Spring conflict codes and `Retry-After`
+  are preserved. The server does not automatically retry submissions.
+
+The checkout UI still simulates payment. New payable orders require Spring's
+checkout provider, which is not yet configured. Existing pending payments can
+be submitted again and queried through these routes.
+
+### Client addresses for rate limiting
+
+Leave `PAYMENTS_TRUST_PROXY=false` for direct access. Spring then uses the
+Next.js connection address, so buyers share an IP bucket. Enable this setting
+only when direct access to Next.js is blocked and a trusted proxy overwrites
+`X-Real-IP` with the actual client address. In that mode Next.js requires
+one valid IP and signs it as `client_ip`. Spring uses the signed claim and
+ignores raw forwarding headers. This setting only affects payment requests.
+
 ### Spring integration test
 
 Build the sibling payments service with JDK 27 and `mvn verify`. With that
@@ -99,6 +128,8 @@ PAYMENTS_TEST_JAR=../payments-system/target/payments-system-0.0.1-SNAPSHOT.jar n
 ```
 
 This starts Spring on loopback port 3428 with its own disposable database and
-a stub rate limiter. It checks a real payment status lookup, rejection of
-missing and modified tokens, and isolation between buyers. Without the jar,
-the suite verifies token claims and signatures against the live Next.js JWKS.
+a stub rate limiter. It verifies ownership, rejection of invalid tokens,
+signed IP forwarding, replay of a seeded pending payment, conflicts, throttling
+and checkout unavailability. Without the jar, the suite still checks JWTs
+against the live Next.js JWKS and uses a mock payments service on port 3428
+to test the routes, including timeout handling and response filtering.

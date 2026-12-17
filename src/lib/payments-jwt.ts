@@ -39,7 +39,7 @@ export async function paymentsJwks() {
 }
 
 // Called only by server-side payment requests. Never accept a buyer ID from the browser.
-export async function issuePaymentsToken(headers: Headers): Promise<string | null> {
+export async function issuePaymentsToken(headers: Headers, clientIp?: string): Promise<string | null> {
   const session = await getAuth().api.getSession({ headers })
   if (!session) return null
 
@@ -50,7 +50,7 @@ export async function issuePaymentsToken(headers: Headers): Promise<string | nul
   const audience = process.env.PAYMENTS_JWT_AUDIENCE
   if (!audience) throw new Error('PAYMENTS_JWT_AUDIENCE is required')
   const { privateKey, publicKey } = await signingKey()
-  return new SignJWT()
+  return new SignJWT(clientIp ? { client_ip: clientIp } : {})
     .setProtectedHeader({ alg: publicKey.alg, kid: publicKey.kid, typ: 'JWT' })
     .setIssuer(paymentsIssuer())
     .setAudience(audience)

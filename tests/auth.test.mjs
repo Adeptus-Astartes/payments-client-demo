@@ -5,6 +5,7 @@ import { Client } from 'pg'
 import { createRemoteJWKSet, decodeJwt, jwtVerify } from 'jose'
 import { issuePaymentsToken } from '../src/lib/payments-jwt.ts'
 import { getDb } from '../src/lib/db.ts'
+import { verifyProxy } from './payment-proxy.mjs'
 import { verifyPayments } from './payments.mjs'
 
 const base = process.env.BETTER_AUTH_URL
@@ -42,7 +43,7 @@ test('checkout and account require a session', async () => {
   }
 })
 
-test('registration, credential storage, session revocation and expiry', async t => {
+test('registration, payment routes, session revocation and expiry', async t => {
   const db = new Client({ connectionString: process.env.DATABASE_URL })
   await db.connect()
   t.after(() => db.end())
@@ -57,9 +58,11 @@ test('registration, credential storage, session revocation and expiry', async t 
   assert.match(rows[0].userId, /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/)
   assert.ok(rows[0].password && !rows[0].password.includes(buyer.password))
   const request = new Headers({ cookie })
-  await t.test('server-only JWT issuance and public key discovery', async child => {
-    await verifyToken(child, db, request, rows[0].userId)
-  })
+  const token = await verifyToken(request, rows[0].userId)
+  await verifyProxy(cookie, rows[0].userId)
+  if (process.env.PAYMENTS_TEST_JAR) {
+    await verifyPayments(db, token, rows[0].userId, cookie)
+  }
   assert.equal((await post('sign-up/email', buyer)).status, 422)
   assert.equal((await page('/checkout', cookie)).status, 200)
   assert.match(await (await page('/account', cookie)).text(), /buyer@example.invalid/)
@@ -97,7 +100,7 @@ test('registration and login are throttled separately', async () => {
   }
 })
 
-async function verifyToken(t, db, request, owner) {
+async function verifyToken(request, owner) {
   const token = await issuePaymentsToken(request)
   const discovery = await (await fetch(base + '/.well-known/openid-configuration')).json()
   assert.equal(discovery.issuer, base)
@@ -111,9 +114,5 @@ async function verifyToken(t, db, request, owner) {
   assert.deepEqual(Object.keys(payload).sort(), ['aud', 'exp', 'iat', 'iss', 'sub'])
   assert.equal(payload.exp - payload.iat, 300)
   assert.equal((await page('/api/auth/token', request.get('cookie'))).status, 405)
-  if (process.env.PAYMENTS_TEST_JAR) {
-    await t.test('Spring verifies the signed token and enforces ownership', async () => {
-      await verifyPayments(db, token, owner)
-    })
-  }
+  return token
 }
