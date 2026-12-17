@@ -15,6 +15,11 @@ secret=$(openssl rand -hex 32)
 export DATABASE_URL="postgresql://postgres:auth_test@$address/postgres"
 export BETTER_AUTH_SECRET="$secret"
 export BETTER_AUTH_URL=http://127.0.0.1:3427
+export PAYMENTS_JWT_AUDIENCE=payments
+key=$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null |
+  openssl pkcs8 -topk8 -nocrypt -outform DER | openssl base64 -A)
+test -n "$key"
+export PAYMENTS_JWT_PRIVATE_KEY="$key"
 
 for attempt in $(seq 1 30); do
   if docker exec "$container" pg_isready -h 127.0.0.1 -U postgres >/dev/null; then break; fi
@@ -29,4 +34,4 @@ for attempt in $(seq 1 30); do
   sleep 1
 done
 kill -0 "$server"
-node --test tests/auth.test.mjs
+node --conditions=react-server --import tsx --test tests/auth.test.mjs

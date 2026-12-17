@@ -64,3 +64,41 @@ The authentication suite builds the production app, starts it on
 `127.0.0.1:3427` with a disposable PostgreSQL container, and removes the
 test container on exit. It requires Docker, curl and OpenSSL.
 For a production preview, run `npm run build` followed by `npm start`.
+
+## Payments JWTs
+
+The server helper `issuePaymentsToken(request.headers)` checks the Better Auth
+session and returns `null` if it is missing, expired or revoked. The UUID of
+the authenticated buyer is the subject. Tokens expire after five minutes or
+at session expiry, whichever comes first. Sign-out prevents new issuance.
+A token already issued can remain valid until expiry.
+
+For local setup, generate a separate RSA signing key once. Put the result in
+`PAYMENTS_JWT_PRIVATE_KEY` in the ignored Next.js `.env` file. Keep this key
+private and stable across restarts. Only the public key is shared with Spring.
+
+```sh
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 |
+  openssl pkcs8 -topk8 -nocrypt -outform DER | openssl base64 -A
+```
+
+Set `PAYMENTS_JWT_AUDIENCE=payments` in both services. Set
+`PAYMENTS_JWT_ISSUER_URI=http://localhost:3000` in Spring to match
+`BETTER_AUTH_URL` in Next.js. Spring must be able to reach that origin.
+It discovers the RS256 public key through `/.well-known/openid-configuration`
+and `/.well-known/jwks.json`. The app publishes one active key. Replacing it
+can invalidate outstanding tokens. There is no browser token endpoint.
+
+### Spring integration test
+
+Build the sibling payments service with JDK 27 and `mvn verify`. With that
+JDK on PATH, run the following from the demo repository root.
+
+```sh
+PAYMENTS_TEST_JAR=../payments-system/target/payments-system-0.0.1-SNAPSHOT.jar npm run test:auth
+```
+
+This starts Spring on loopback port 3428 with its own disposable database and
+a stub rate limiter. It checks a real payment status lookup, rejection of
+missing and modified tokens, and isolation between buyers. Without the jar,
+the suite verifies token claims and signatures against the live Next.js JWKS.

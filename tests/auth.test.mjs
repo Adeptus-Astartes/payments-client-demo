@@ -2,6 +2,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { Client } from 'pg'
+import { createRemoteJWKSet, decodeJwt, jwtVerify } from 'jose'
+import { issuePaymentsToken } from '../src/lib/payments-jwt.ts'
+import { getDb } from '../src/lib/db.ts'
+import { verifyPayments } from './payments.mjs'
 
 const base = process.env.BETTER_AUTH_URL
 assert.equal(base, 'http://127.0.0.1:3427', 'Run with npm run test:auth')
@@ -42,6 +46,8 @@ test('registration, credential storage, session revocation and expiry', async t 
   const db = new Client({ connectionString: process.env.DATABASE_URL })
   await db.connect()
   t.after(() => db.end())
+  t.after(() => getDb().$disconnect())
+  assert.equal(await issuePaymentsToken(new Headers()), null)
 
   assert.equal((await post('sign-up/email', { ...buyer, password: 'short' })).status, 400)
   assert.equal((await post('sign-up/email', { ...buyer, name: '  ' })).status, 400)
@@ -50,6 +56,10 @@ test('registration, credential storage, session revocation and expiry', async t 
   assert.equal(rows.length, 1)
   assert.match(rows[0].userId, /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/)
   assert.ok(rows[0].password && !rows[0].password.includes(buyer.password))
+  const request = new Headers({ cookie })
+  await t.test('server-only JWT issuance and public key discovery', async child => {
+    await verifyToken(child, db, request, rows[0].userId)
+  })
   assert.equal((await post('sign-up/email', buyer)).status, 422)
   assert.equal((await page('/checkout', cookie)).status, 200)
   assert.match(await (await page('/account', cookie)).text(), /buyer@example.invalid/)
@@ -59,14 +69,20 @@ test('registration, credential storage, session revocation and expiry', async t 
   assert.equal((await post('sign-out', {}, cookie)).status, 204)
   assert.equal((await page('/account', cookie)).status, 307)
   assert.equal((await db.query('SELECT id FROM sessions')).rowCount, 0)
+  assert.equal(await issuePaymentsToken(request), null)
 
   const wrong = { ...buyer, password: randomUUID() }
   assert.equal((await post('sign-in/email', wrong)).status, 401)
   const fresh = sessionCookie(await post('sign-in/email', buyer))
   assert.notEqual(fresh, cookie)
   assert.equal((await page('/account', fresh)).status, 200)
+  const expires = new Date(Date.now() + 60_000)
+  await db.query('UPDATE sessions SET "expiresAt" = $1 WHERE "userId" = $2', [expires, rows[0].userId])
+  const short = await issuePaymentsToken(new Headers({ cookie: fresh }))
+  assert.equal(decodeJwt(short).exp, Math.floor(expires.getTime() / 1000))
   await db.query('UPDATE sessions SET "expiresAt" = now() WHERE "userId" = $1', [rows[0].userId])
   assert.equal((await page('/checkout', fresh)).status, 307)
+  assert.equal(await issuePaymentsToken(new Headers({ cookie: fresh })), null)
 })
 
 test('registration and login are throttled separately', async () => {
@@ -80,3 +96,24 @@ test('registration and login are throttled separately', async () => {
     assert.equal(status, 429)
   }
 })
+
+async function verifyToken(t, db, request, owner) {
+  const token = await issuePaymentsToken(request)
+  const discovery = await (await fetch(base + '/.well-known/openid-configuration')).json()
+  assert.equal(discovery.issuer, base)
+  assert.equal(discovery.jwks_uri, base + '/.well-known/jwks.json')
+  const { keys } = await (await fetch(discovery.jwks_uri)).json()
+  assert.deepEqual(Object.keys(keys[0]).sort(), ['alg', 'e', 'kid', 'kty', 'n', 'use'])
+  const { payload, protectedHeader } = await jwtVerify(token, createRemoteJWKSet(new URL(discovery.jwks_uri)), {
+    algorithms: ['RS256'], issuer: base, audience: 'payments', subject: owner,
+  })
+  assert.equal(protectedHeader.kid, keys[0].kid)
+  assert.deepEqual(Object.keys(payload).sort(), ['aud', 'exp', 'iat', 'iss', 'sub'])
+  assert.equal(payload.exp - payload.iat, 300)
+  assert.equal((await page('/api/auth/token', request.get('cookie'))).status, 405)
+  if (process.env.PAYMENTS_TEST_JAR) {
+    await t.test('Spring verifies the signed token and enforces ownership', async () => {
+      await verifyPayments(db, token, owner)
+    })
+  }
+}

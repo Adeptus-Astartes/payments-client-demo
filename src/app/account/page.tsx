@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { requireUser } from '../../lib/auth'
+import { requireUser } from '../../lib/session'
 import SignOut from './sign-out'
 
 export default async function Account() {

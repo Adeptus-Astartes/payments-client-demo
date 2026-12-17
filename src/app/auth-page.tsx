@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation'
-import { getSession } from '../lib/auth'
+import { getSession } from '../lib/session'
 import AuthForm from './auth-form'
 
 export type AuthPageProps = { searchParams: Promise<{ next?: string | string[] }> }

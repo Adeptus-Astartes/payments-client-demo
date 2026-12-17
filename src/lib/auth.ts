@@ -2,8 +2,6 @@ import 'server-only'
 import { APIError, createAuthMiddleware } from 'better-auth/api'
 import { betterAuth } from 'better-auth/minimal'
 import { prismaAdapter } from 'better-auth/adapters/prisma'
-import { headers } from 'next/headers'
-import { redirect } from 'next/navigation'
 import { getDb } from './db'
 
 function createAuth() {
@@ -47,15 +45,4 @@ let auth: ReturnType<typeof createAuth> | undefined
 
 export function getAuth() {
   return auth ??= createAuth()
-}
-
-export async function getSession() {
-  const requestHeaders = await headers()
-  return getAuth().api.getSession({ headers: requestHeaders })
-}
-
-export async function requireUser(page: 'account' | 'checkout') {
-  const session = await getSession()
-  if (!session) redirect(page === 'checkout' ? '/login?next=checkout' : '/login')
-  return session.user
 }

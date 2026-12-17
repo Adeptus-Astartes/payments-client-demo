@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { requireUser } from '../../lib/auth'
+import { requireUser } from '../../lib/session'
 import Payment from './payment'
 
 export default async function Checkout() {
