@@ -3,7 +3,7 @@
 This Next.js app uses Better Auth and PostgreSQL for email and password
 authentication. Select the studio session on `/` and sign in to review its
 price. **Create order** saves the order and displays its ID and status.
-Checkout does not charge the buyer.
+**Pay** submits a sandbox payment. No card is charged.
 
 ## Local development
 
@@ -92,7 +92,7 @@ can invalidate outstanding tokens. There is no browser token endpoint.
 ## Checkout and orders
 
 Start the Spring service with its PostgreSQL database and configured rate
-limiter. Spring applies the V2 migration at startup. The migration seeds one
+limiter. Spring applies the catalog and reservation migrations at startup. The migration seeds one
 hour of studio time at 4900 USD cents. Configure JWT signing as above.
 The public product link has no embedded price. Checkout requires both servers.
 
@@ -125,9 +125,20 @@ and can be set with `PAYMENTS_API_TIMEOUT_MS`. Use HTTPS outside local developme
   the same buyer, order and key. Spring conflict codes and `Retry-After`
   are preserved. The server does not automatically retry submissions.
 
-The UI stops at the order summary. Payment submission for a new payable
-order still requires Spring's checkout provider. Until it is configured,
-that request returns 503.
+The Pay button stores a UUIDv4 per buyer and order in session storage before
+sending the first request. A manual retry uses the same key. On reload, an
+accepted order supplies its payment ID so the UI resumes status checks without
+another submission. Checks back off from one to ten seconds, respect
+`Retry-After`, and pause after 20 attempts. Refresh to resume. Paid, canceled
+and review states stop automatic polling.
+
+Spring rechecks the quote against the catalog and requires a fresh review
+if pricing changed. It reserves one unit, saves a sandbox payment and queues
+one CREATE operation in the same transaction. The sandbox account defaults
+to `demo` and can be set with `PAYMENTS_SANDBOX_ACCOUNT`. A null
+`products.available_units` means unlimited capacity. The provider worker
+and reservation release are future steps. Payments remain pending until
+a provider result is recorded.
 
 ### Client addresses for rate limiting
 
@@ -150,6 +161,7 @@ PAYMENTS_TEST_JAR=../payments-system/target/payments-system-0.0.1-SNAPSHOT.jar n
 This starts Spring on loopback port 3428 with its own disposable database and
 a stub rate limiter. It verifies ownership, rejection of invalid tokens,
 quote pricing, order recovery, signed IP forwarding, payment replay, conflicts, throttling
-and checkout unavailability. Without the jar, the suite still checks JWTs
+and fresh payment submission. The test drops an accepted response and drives
+status changes only in its disposable database. Without the jar, the suite still checks JWTs
 against the live Next.js JWKS and uses a mock payments service on port 3428
 to test the routes, including timeout handling and response filtering.

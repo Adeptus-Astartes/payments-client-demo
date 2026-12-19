@@ -16,6 +16,7 @@ export const quote = price.extend({
 export const createdOrder = z.object({ orderId: z.guid() })
 
 export const order = price.extend({
+  paymentId: z.guid().nullable(),
   orderId: z.guid(),
   status: z.enum(['PAYABLE', 'PENDING', 'PAID', 'CANCELED', 'EXPIRED', 'REVIEW']),
 })

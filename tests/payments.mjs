@@ -5,6 +5,7 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Client } from 'pg'
+import { submitPayment, watchPayment } from '../src/app/checkout/payment-client.ts'
 import { paymentRequest } from '../src/lib/payments.ts'
 
 // Exercise the real Spring resource server. Only the unrelated limiter is stubbed.
@@ -93,16 +94,19 @@ export async function verifyPayments(identity, token, owner, cookie) {
     assert.deepEqual(await status.json(), { paymentId: payment, status: 'CREATING' })
     assert.equal((await submit(foreign.order)).status, 404)
     assert.equal((await fetch(api + '/' + foreign.payment, { headers: { cookie } })).status, 404)
-    const payable = await verifyOrders(db, cookie, owner, foreign.order)
+    const { payable, current } = await verifyOrders(db, cookie, owner, foreign.order)
     const conflict = await submit(payable)
     assert.equal(conflict.status, 409)
     assert.deepEqual(await conflict.json(), { code: 'IDEMPOTENCY_KEY_REUSED' })
-    assert.equal((await submit(payable, randomUUID())).status, 503)
+    const stale = await submit(payable, randomUUID())
+    assert.equal(stale.status, 409)
+    assert.deepEqual(await stale.json(), { code: 'STALE_QUOTE' })
+    await verifySubmission(db, cookie, owner, current)
     deny = true
     const limited = await submit(order)
     assert.equal(limited.status, 429)
     assert.equal(limited.headers.get('retry-after'), '7')
-    assert.equal((await db.query('SELECT * FROM api_requests')).rowCount, 1)
+    assert.equal((await db.query('SELECT * FROM api_requests')).rowCount, 2)
     assert.equal((await db.query('SELECT * FROM payments WHERE order_id = $1', [order])).rowCount, 1)
     assert.equal((await db.query('SELECT operation FROM provider_operations WHERE payment_id = $1 AND operation = $2', [payment, 'CREATE'])).rowCount, 1)
   } finally {
@@ -159,12 +163,74 @@ async function verifyOrders(db, cookie, buyer, foreignOrder) {
   assert.match(summary.headers.get('cache-control'), /no-store/)
   assert.deepEqual(await summary.json(), {
     orderId, description: 'Studio session, 1 hour', totalMinor: 4900, currency: 'USD',
-    expiresAt: quote.expiresAt, status: 'PAYABLE',
+    expiresAt: quote.expiresAt, status: 'PAYABLE', paymentId: null,
   })
   const saved = await db.query('SELECT user_id, line_items FROM orders WHERE checkout_id = $1', [quote.checkoutId])
   assert.equal(saved.rowCount, 1)
   assert.equal(saved.rows[0].user_id, buyer)
   assert.equal(saved.rows[0].line_items[0].unitMinor, 4900)
-  assert.equal((await (await post('checkouts', product)).json()).totalMinor, 5100)
-  return orderId
+  const fresh = await (await post('checkouts', product)).json()
+  assert.equal(fresh.totalMinor, 5100)
+  const current = await (await post('orders', { checkoutId: fresh.checkoutId })).json()
+  return { payable: orderId, current: current.orderId }
+}
+
+// Give the browser client a session, a relative URL base and tab-local storage.
+async function verifySubmission(db, cookie, buyer, orderId) {
+  const origin = process.env.BETTER_AUTH_URL
+  const originalFetch = globalThis.fetch
+  const storage = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage')
+  const values = new Map()
+  const keys = []
+  Object.defineProperty(globalThis, 'sessionStorage', {
+    configurable: true,
+    value: { getItem: key => values.get(key), setItem: (key, value) => values.set(key, value) },
+  })
+  globalThis.fetch = async (path, options) => {
+    const headers = { ...options.headers, cookie, origin }
+    const response = await originalFetch(origin + path, { ...options, headers })
+    if (options.method === 'POST') {
+      keys.push(headers['Idempotency-Key'])
+      if (keys.length === 1 && response.status === 202) {
+        await response.body.cancel()
+        throw new Error('Dropped response after commit')
+      }
+    }
+    return response
+  }
+  let stop
+  try {
+    assert.equal((await submitPayment(buyer, orderId)).code, 'UNKNOWN')
+    const summary = await (await originalFetch(origin + '/api/orders/' + orderId, { headers: { cookie } })).json()
+    assert.equal(summary.status, 'PENDING')
+    const accepted = await submitPayment(buyer, orderId)
+    assert.equal(accepted.paymentId, summary.paymentId)
+    assert.ok(accepted.paymentId)
+    assert.equal(keys.length, 2)
+    assert.equal(keys[0], keys[1])
+    const rows = await db.query(`SELECT p.id FROM payments p
+      JOIN provider_operations op ON op.payment_id = p.id AND op.operation = 'CREATE'
+      JOIN product_reservations r ON r.order_id = p.order_id
+      WHERE p.order_id = $1 AND p.amount_minor = 5100 AND p.environment = 'SANDBOX'`, [orderId])
+    assert.deepEqual(rows.rows, [{ id: accepted.paymentId }])
+
+    const states = []
+    stop = watchPayment(accepted, status => states.push(status))
+    async function waitForState(expected) {
+      for (let i = 0; i < 100 && states.at(-1) !== expected; i++) await delay(50)
+      assert.equal(states.at(-1), expected)
+    }
+    await waitForState('CREATING')
+    // Only the disposable database simulates the future provider worker.
+    await db.query("UPDATE payments SET provider_payment_id = 'test_intent', state = 'PENDING' WHERE id = $1", [accepted.paymentId])
+    await waitForState('PENDING')
+    await db.query("UPDATE payments SET state = 'PAID' WHERE id = $1", [accepted.paymentId])
+    await waitForState('PAID')
+    assert.deepEqual(states, ['CREATING', 'PENDING', 'PAID'])
+  } finally {
+    stop?.()
+    globalThis.fetch = originalFetch
+    if (storage) Object.defineProperty(globalThis, 'sessionStorage', storage)
+    else delete globalThis.sessionStorage
+  }
 }

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Order, Quote } from '../../lib/orders'
 import { formatPrice } from './price'
+import Payment from './payment'
 
 type Review = Quote | Order
 
@@ -28,15 +29,6 @@ async function resume(key: string): Promise<Review> {
   return quote.orderId ? request<Order>('orders/' + quote.orderId) : quote
 }
 
-const statusText = {
-  PAYABLE: 'Order created. No payment has been taken.',
-  PENDING: 'Payment pending',
-  PAID: 'Paid',
-  REVIEW: 'Order under review',
-  CANCELED: 'Order canceled',
-  EXPIRED: 'Order expired',
-}
-
 export default function OrderReview({ buyerId }: { buyerId: string }) {
   const key = 'studio-hour:checkout:' + buyerId
   const initial = useRef<Promise<Review> | null>(null)
@@ -56,7 +48,7 @@ export default function OrderReview({ buyerId }: { buyerId: string }) {
   }, [key])
 
   useEffect(() => {
-    if (!review || ('status' in review && review.status !== 'PAYABLE')) return
+    if (!review || 'status' in review) return
     const delay = Date.parse(review.expiresAt) - Date.now()
     const timer = setTimeout(() => setExpired(true), Math.max(0, delay))
     return () => clearTimeout(timer)
@@ -80,8 +72,8 @@ export default function OrderReview({ buyerId }: { buyerId: string }) {
   }
 
   const button = 'mt-6 w-full rounded-xl bg-stone-900 px-4 py-3 font-medium text-white hover:bg-stone-800 disabled:opacity-60'
-  const stale = error === '409' || error === '404' || expired ||
-    (review && ('status' in review ? review.status === 'EXPIRED' : review.expired))
+  const stale = error === '409' || error === '404' ||
+    (review && ('status' in review ? review.status === 'EXPIRED' : expired || review.expired))
 
   return (
     <section className="rounded-2xl bg-white p-6 shadow-sm" aria-live="polite">
@@ -111,14 +103,13 @@ export default function OrderReview({ buyerId }: { buyerId: string }) {
         <p className="mt-4">Loading checkout…</p>
       ) : 'status' in review ? (
         <>
-          <p className="mt-5 text-sm font-medium">{statusText[review.status]}</p>
+          <Payment key={review.orderId} buyerId={buyerId} order={review} restart={restart} />
           <p className="mt-2 break-all text-xs text-stone-500">Order {review.orderId}</p>
-          {review.status === 'CANCELED' && <button className={button} onClick={restart}>Start over</button>}
         </>
       ) : (
         <>
           <p className="mt-4 text-sm text-stone-500">
-            Price valid until {new Date(review.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+            Quote expires at {new Date(review.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
           </p>
           <button className={button} disabled={busy} onClick={() => createOrder(review.checkoutId)}>
             {busy ? 'Creating order…' : 'Create order'}
