@@ -136,9 +136,43 @@ Spring rechecks the quote against the catalog and requires a fresh review
 if pricing changed. It reserves one unit, saves a sandbox payment and queues
 one CREATE operation in the same transaction. The sandbox account defaults
 to `demo` and can be set with `PAYMENTS_SANDBOX_ACCOUNT`. A null
-`products.available_units` means unlimited capacity. The provider worker
-and reservation release are future steps. Payments remain pending until
-a provider result is recorded.
+`products.available_units` means unlimited capacity. The Stripe worker is disabled by default.
+Without it, new payments stay in CREATING.
+
+### Complete a Stripe sandbox payment
+
+Select a sandbox in the Stripe Dashboard. Check that card payments are
+enabled. Use [test API keys](https://docs.stripe.com/keys) from that sandbox.
+Set these variables in the Spring run configuration alongside the existing
+database, JWT and rate limiter settings.
+
+```dotenv
+PAYMENTS_STRIPE_ENABLED=true
+PAYMENTS_SANDBOX_ACCOUNT=acct_REPLACE_ME
+PAYMENTS_STRIPE_SECRET=sk_test_REPLACE_ME
+```
+
+Use the account ID returned by Stripe's `GET /v1/account` with that secret.
+Keep the secret in Spring only. In the demo's ignored `.env`, add the
+matching publishable key before starting Next.js or building for production.
+
+```dotenv
+NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=pk_test_REPLACE_ME
+```
+
+Restart both services and start a fresh checkout in a new tab. Payments
+already queued against `demo` stay isolated. Select Pay, then enter the
+[Stripe test card](https://docs.stripe.com/testing) `4242 4242 4242 4242`,
+a future expiry, any three-digit CVC and a postal code if prompted.
+Select **Confirm test payment**. Try `4000 0025 0000 3155` on a new order
+to exercise authentication.
+
+Spring creates a card PaymentIntent with automatic capture and checks Stripe
+until it verifies the full charge. No Stripe catalog or webhook is required.
+The browser displays Paid only after Spring confirms it. If polling pauses,
+refresh the same order. For REVIEW, reconcile the payment and order IDs
+against Stripe metadata before taking further action. The worker stops
+automatic creation retries after 23 hours.
 
 ### Client addresses for rate limiting
 

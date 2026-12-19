@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Order } from '../../lib/orders'
 import { submitPayment, watchPayment, type PaymentStatus } from './payment-client'
+import StripeCard from './stripe-card'
 import { formatPrice } from './price'
 
 type Props = { buyerId: string; order: Order; restart: () => void }
@@ -21,7 +22,7 @@ const errors: Record<string, string> = {
 }
 
 export default function Payment({ buyerId, order, restart }: Props) {
-  const [state, setState] = useState<State>(order.status)
+  const [state, setState] = useState<State>(order.status === 'PENDING' && order.paymentId ? 'CREATING' : order.status)
   const [payment, setPayment] = useState(() => order.paymentId && order.status === 'PENDING'
     ? { paymentId: order.paymentId, statusUrl: '/api/payments/' + order.paymentId }
     : null)
@@ -69,6 +70,9 @@ export default function Payment({ buyerId, order, restart }: Props) {
   if (state === 'PAID') return <p className="mt-5 font-medium text-emerald-700">Paid</p>
   if (state === 'REVIEW') return <p className="mt-5">Payment under review. Do not pay again.</p>
   if (state === 'UNAUTHENTICATED') return <p className="mt-5">Sign in to continue.</p>
+  if (state === 'PENDING' && payment && process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY?.startsWith('pk_test_')) {
+    return <StripeCard paymentId={payment.paymentId} refresh={() => setPayment({ ...payment })} />
+  }
   if (state === 'CREATING' || (state === 'PENDING' && payment)) {
     return <p role="status" className="mt-5 font-medium">Payment pending. Checking status…</p>
   }

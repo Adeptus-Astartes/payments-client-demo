@@ -50,7 +50,8 @@ export function paymentRequest(request: Request, id?: string) {
   return checkoutRequest(request, 'payments', id)
 }
 
-export async function checkoutRequest(request: Request, resource: Resource, id?: string) {
+export async function checkoutRequest(request: Request, resource: Resource, id?: string, action?: 'checkout') {
+  if (action && (resource !== 'payments' || !id)) return failure(400, 'INVALID_PAYMENT_ID')
   const submitting = id === undefined
   if (submitting && request.headers.get('origin') !== paymentsIssuer()) {
     return failure(403, 'INVALID_ORIGIN')
@@ -90,11 +91,19 @@ export async function checkoutRequest(request: Request, resource: Resource, id?:
   }
   const signal = AbortSignal.timeout(timeout)
   try {
-    const path = '/v1/' + resource + (submitting ? '' : '/' + id)
+    const path = '/v1/' + resource + (submitting ? '' : '/' + id) + (action ? '/checkout' : '')
     const response = await fetch(new URL(path, origin), {
       method: submitting ? 'POST' : 'GET',
       headers, body, signal, cache: 'no-store', redirect: 'error',
     })
+    if (action && response.ok) {
+      const result = await response.json()
+      const clientSecret = result?.clientSecret
+      if (response.status !== 200 || typeof clientSecret !== 'string' || !/^pi_[a-zA-Z0-9]+_secret_[a-zA-Z0-9]+$/.test(clientSecret)) {
+        return failure(502, 'INVALID_PAYMENTS_RESPONSE')
+      }
+      return Response.json({ clientSecret }, { headers: noStore })
+    }
     return await checkoutResponse(response, resource, id)
   } catch {
     return signal.aborted ? failure(504, 'PAYMENTS_TIMEOUT') : failure(502, 'PAYMENTS_UNAVAILABLE')

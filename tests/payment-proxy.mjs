@@ -30,6 +30,9 @@ export async function verifyProxy(cookie, owner) {
     res.setHeader('content-type', 'application/json')
     res.setHeader('set-cookie', 'upstream=private')
     if (behavior === 'invalid') return res.end('{}')
+    if (req.url.endsWith('/checkout')) {
+      return res.end(JSON.stringify({ clientSecret: 'pi_test_secret_example', secret: 'private' }))
+    }
     if (req.method === 'POST') {
       res.writeHead(202).end(JSON.stringify({ paymentId, statusUrl: '/v1/payments/' + paymentId, secret: 'private' }))
     } else {
@@ -58,6 +61,12 @@ export async function verifyProxy(cookie, owner) {
     assert.deepEqual(JSON.parse(calls[0].body), { orderId })
     assert.deepEqual(await (await read()).json(), { paymentId, status: 'PENDING' })
     assert.equal(calls[1].url, '/v1/payments/' + paymentId)
+    const checkout = api + '/' + paymentId + '/checkout'
+    assert.equal((await fetch(checkout)).status, 401)
+    const credentials = await fetch(checkout, { headers })
+    assert.match(credentials.headers.get('cache-control'), /no-store/)
+    assert.deepEqual(await credentials.json(), { clientSecret: 'pi_test_secret_example' })
+    assert.equal(calls[2].url, '/v1/payments/' + paymentId + '/checkout')
     for (const call of calls) {
       assert.equal(call.headers.cookie, undefined)
       assert.equal(call.headers['x-forwarded-for'], undefined)
@@ -75,6 +84,7 @@ export async function verifyProxy(cookie, owner) {
     assert.equal((await paymentRequest(trusted, paymentId)).status, 400)
 
     behavior = 'invalid'
+    assert.equal((await fetch(checkout, { headers })).status, 502)
     assert.equal((await read()).status, 502)
     behavior = 'redirect'
     assert.equal((await read()).status, 502)
