@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { OrderStatus } from './checkout-status'
 
 const price = z.object({
   description: z.string().min(1),
@@ -18,7 +19,7 @@ export const createdOrder = z.object({ orderId: z.guid() })
 export const order = price.extend({
   paymentId: z.guid().nullable(),
   orderId: z.guid(),
-  status: z.enum(['PAYABLE', 'PENDING', 'PAID', 'CANCELED', 'EXPIRED', 'REVIEW']),
+  status: z.enum(OrderStatus),
 })
 
 export type Quote = z.infer<typeof quote>

@@ -1,4 +1,5 @@
-export type PaymentStatus = 'CREATING' | 'PENDING' | 'PAID' | 'CANCELED' | 'REVIEW'
+import { CheckoutState, PaymentStatus } from '../../lib/checkout-status'
+
 type Accepted = { paymentId: string; statusUrl: string }
 type Failure = { code: string; retryAfter: number }
 
@@ -27,7 +28,7 @@ export async function submitPayment(buyerId: string, orderId: string): Promise<A
       body: JSON.stringify({ orderId }),
       signal: AbortSignal.timeout(15_000),
     })
-    if (response.status === 401) return { code: 'UNAUTHENTICATED', retryAfter: 0 }
+    if (response.status === 401) return { code: CheckoutState.UNAUTHENTICATED, retryAfter: 0 }
     if (response.status === 429) return { code: 'THROTTLED', retryAfter: retryAfter(response) || 5000 }
     if (response.status === 404) return { code: 'NOT_FOUND', retryAfter: 0 }
     if (response.status === 409) {
@@ -48,7 +49,7 @@ export async function submitPayment(buyerId: string, orderId: string): Promise<A
 
 export function watchPayment(
   payment: Accepted,
-  update: (status: PaymentStatus | 'PAUSED' | 'UNAUTHENTICATED') => void,
+  update: (status: PaymentStatus | typeof CheckoutState.PAUSED | typeof CheckoutState.UNAUTHENTICATED) => void,
 ) {
   const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout>
@@ -62,24 +63,24 @@ export function watchPayment(
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
       })
       if (controller.signal.aborted) return
-      if (response.status === 401) return update('UNAUTHENTICATED')
+      if (response.status === 401) return update(CheckoutState.UNAUTHENTICATED)
       if (response.status === 200) {
         const { paymentId, status } = await response.json()
         if (controller.signal.aborted) return
-        if (paymentId !== payment.paymentId) return update('PAUSED')
-        if (status === 'PAID' || status === 'CANCELED' || status === 'REVIEW') return update(status)
-        if (status !== 'CREATING' && status !== 'PENDING') return update('PAUSED')
+        if (paymentId !== payment.paymentId) return update(CheckoutState.PAUSED)
+        if (status === PaymentStatus.PAID || status === PaymentStatus.CANCELED || status === PaymentStatus.REVIEW) return update(status)
+        if (status !== PaymentStatus.CREATING && status !== PaymentStatus.PENDING) return update(CheckoutState.PAUSED)
         update(status)
       } else if (response.status === 429 || response.status >= 500) {
         delay = Math.max(delay, retryAfter(response))
       } else {
-        return update('PAUSED')
+        return update(CheckoutState.PAUSED)
       }
     } catch {
       // Retry transient read failures without resubmitting the payment.
     }
     if (controller.signal.aborted) return
-    if (attempts >= 20) return update('PAUSED')
+    if (attempts >= 20) return update(CheckoutState.PAUSED)
     timer = setTimeout(check, delay)
   }
 

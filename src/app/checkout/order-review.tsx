@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { OrderStatus } from '../../lib/checkout-status'
 import type { Order, Quote } from '../../lib/orders'
 import { formatPrice } from './price'
 import Payment from './payment'
@@ -73,7 +74,7 @@ export default function OrderReview({ buyerId }: { buyerId: string }) {
 
   const button = 'mt-6 w-full rounded-xl bg-stone-900 px-4 py-3 font-medium text-white hover:bg-stone-800 disabled:opacity-60'
   const stale = error === '409' || error === '404' ||
-    (review && ('status' in review ? review.status === 'EXPIRED' : expired || review.expired))
+    (review && ('status' in review ? review.status === OrderStatus.EXPIRED : expired || review.expired))
 
   return (
     <section className="rounded-2xl bg-white p-6 shadow-sm" aria-live="polite">

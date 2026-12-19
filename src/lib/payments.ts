@@ -1,11 +1,12 @@
 import 'server-only'
 import { isIP } from 'node:net'
+import { PaymentStatus } from './checkout-status'
 import { createdOrder, order, quote } from './orders'
 import { issuePaymentsToken, paymentsIssuer } from './payments-jwt'
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const keyV4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
-const states = new Set(['CREATING', 'PENDING', 'PAID', 'CANCELED', 'REVIEW'])
+const states = new Set(Object.values(PaymentStatus))
 const noStore = { 'Cache-Control': 'private, no-store' }
 
 function failure(status: number, code: string, retryAfter?: string | null) {

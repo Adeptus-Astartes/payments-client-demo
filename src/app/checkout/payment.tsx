@@ -1,13 +1,13 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { CheckoutState as State } from '../../lib/checkout-status'
 import type { Order } from '../../lib/orders'
-import { submitPayment, watchPayment, type PaymentStatus } from './payment-client'
+import { submitPayment, watchPayment } from './payment-client'
 import StripeCard from './stripe-card'
 import { formatPrice } from './price'
 
 type Props = { buyerId: string; order: Order; restart: () => void }
-type State = PaymentStatus | 'PAYABLE' | 'SUBMITTING' | 'PAUSED' | 'EXPIRED' | 'UNAUTHENTICATED'
 
 const button = 'mt-4 w-full rounded-xl bg-stone-900 px-4 py-3 font-medium text-white hover:bg-stone-800 disabled:opacity-60'
 const errors: Record<string, string> = {
@@ -22,8 +22,8 @@ const errors: Record<string, string> = {
 }
 
 export default function Payment({ buyerId, order, restart }: Props) {
-  const [state, setState] = useState<State>(order.status === 'PENDING' && order.paymentId ? 'CREATING' : order.status)
-  const [payment, setPayment] = useState(() => order.paymentId && order.status === 'PENDING'
+  const [state, setState] = useState<State>(order.status === State.PENDING && order.paymentId ? State.CREATING : order.status)
+  const [payment, setPayment] = useState(() => order.paymentId && order.status === State.PENDING
     ? { paymentId: order.paymentId, statusUrl: '/api/payments/' + order.paymentId }
     : null)
   const [error, setError] = useState('')
@@ -31,10 +31,10 @@ export default function Payment({ buyerId, order, restart }: Props) {
   const submitting = useRef(false)
 
   useEffect(() => {
-    if (state === 'UNAUTHENTICATED') window.location.replace('/login?next=checkout')
-    if (state !== 'PAYABLE' || error === 'UNKNOWN') return
+    if (state === State.UNAUTHENTICATED) window.location.replace('/login?next=checkout')
+    if (state !== State.PAYABLE || error === 'UNKNOWN') return
     const delay = Date.parse(order.expiresAt) - Date.now()
-    const timer = setTimeout(() => setState('EXPIRED'), Math.max(0, delay))
+    const timer = setTimeout(() => setState(State.EXPIRED), Math.max(0, delay))
     return () => clearTimeout(timer)
   }, [order.expiresAt, state, error])
 
@@ -49,52 +49,52 @@ export default function Payment({ buyerId, order, restart }: Props) {
   }, [payment])
 
   async function pay() {
-    if (submitting.current || state !== 'PAYABLE' || retryDelay) return
+    if (submitting.current || state !== State.PAYABLE || retryDelay) return
     submitting.current = true
-    setState('SUBMITTING')
+    setState(State.SUBMITTING)
     setError('')
     const result = await submitPayment(buyerId, order.orderId)
     submitting.current = false
     if ('paymentId' in result) {
-      setState('CREATING')
+      setState(State.CREATING)
       setPayment(result)
-    } else if (result.code === 'UNAUTHENTICATED') {
-      setState('UNAUTHENTICATED')
+    } else if (result.code === State.UNAUTHENTICATED) {
+      setState(State.UNAUTHENTICATED)
     } else {
-      setState('PAYABLE')
+      setState(State.PAYABLE)
       setError(result.code)
       setRetryDelay(result.retryAfter)
     }
   }
 
-  if (state === 'PAID') return <p className="mt-5 font-medium text-emerald-700">Paid</p>
-  if (state === 'REVIEW') return <p className="mt-5">Payment under review. Do not pay again.</p>
-  if (state === 'UNAUTHENTICATED') return <p className="mt-5">Sign in to continue.</p>
-  if (state === 'PENDING' && payment && process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY?.startsWith('pk_test_')) {
+  if (state === State.PAID) return <p className="mt-5 font-medium text-emerald-700">Paid</p>
+  if (state === State.REVIEW) return <p className="mt-5">Payment under review. Do not pay again.</p>
+  if (state === State.UNAUTHENTICATED) return <p className="mt-5">Sign in to continue.</p>
+  if (state === State.PENDING && payment && process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY?.startsWith('pk_test_')) {
     return <StripeCard paymentId={payment.paymentId} refresh={() => setPayment({ ...payment })} />
   }
-  if (state === 'CREATING' || (state === 'PENDING' && payment)) {
+  if (state === State.CREATING || (state === State.PENDING && payment)) {
     return <p role="status" className="mt-5 font-medium">Payment pending. Checking status…</p>
   }
 
-  const newQuote = state === 'CANCELED' || state === 'EXPIRED' ||
+  const newQuote = state === State.CANCELED || state === State.EXPIRED ||
     error === 'STALE_QUOTE' || error === 'INVENTORY_UNAVAILABLE'
-  const refresh = state === 'PAUSED' || state === 'PENDING' || error === 'ORDER_CLOSED' ||
+  const refresh = state === State.PAUSED || state === State.PENDING || error === 'ORDER_CLOSED' ||
     error === 'IDEMPOTENCY_KEY_REUSED' || error === 'NOT_FOUND'
 
   return (
     <>
-      {state === 'CANCELED' && <p className="mt-4">Payment canceled.</p>}
-      {state === 'EXPIRED' && <p className="mt-4">Order expired.</p>}
-      {(state === 'PAUSED' || state === 'PENDING') && <p className="mt-4">Payment status unconfirmed. Check again before paying.</p>}
+      {state === State.CANCELED && <p className="mt-4">Payment canceled.</p>}
+      {state === State.EXPIRED && <p className="mt-4">Order expired.</p>}
+      {(state === State.PAUSED || state === State.PENDING) && <p className="mt-4">Payment status unconfirmed. Check again before paying.</p>}
       {error && <p role="alert" className="mt-4 text-sm text-red-700">{errors[error] ?? errors.UNKNOWN}</p>}
       {newQuote ? (
         <button className={button} onClick={restart}>Get a new quote</button>
       ) : refresh ? (
         <button className={button} onClick={() => window.location.reload()}>Refresh status</button>
       ) : (
-        <button className={button} disabled={state === 'SUBMITTING' || retryDelay > 0} onClick={pay}>
-          {state === 'SUBMITTING' ? 'Submitting…' : error ? 'Retry payment' : 'Pay ' + formatPrice(order.totalMinor, order.currency)}
+        <button className={button} disabled={state === State.SUBMITTING || retryDelay > 0} onClick={pay}>
+          {state === State.SUBMITTING ? 'Submitting…' : error ? 'Retry payment' : 'Pay ' + formatPrice(order.totalMinor, order.currency)}
         </button>
       )}
     </>

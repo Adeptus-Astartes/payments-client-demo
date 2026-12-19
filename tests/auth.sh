@@ -37,4 +37,4 @@ for attempt in $(seq 1 30); do
   sleep 1
 done
 kill -0 "$server"
-node --conditions=react-server --import tsx --test tests/auth.test.mjs
+node --conditions=react-server --import tsx --test tests/auth.test.mjs tests/payment-polling.test.mjs
