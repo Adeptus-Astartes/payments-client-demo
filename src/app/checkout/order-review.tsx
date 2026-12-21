@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { resumeLogin, type Product } from '../../lib/catalog'
 import { OrderStatus } from '../../lib/checkout-status'
 import type { Order, Quote } from '../../lib/orders'
 import { formatPrice } from './price'
@@ -15,23 +16,23 @@ async function request<T>(path: string, body?: Record<string, string>): Promise<
     body: body && JSON.stringify(body),
     cache: 'no-store',
   })
-  if (response.status === 401) window.location.replace('/login?next=checkout')
+  if (response.status === 401) resumeLogin()
   if (!response.ok) throw new Error(String(response.status))
   return response.json()
 }
 
-async function resume(key: string): Promise<Review> {
+async function resume(key: string, productId: string): Promise<Review> {
   const id = sessionStorage.getItem(key)
   const quote = id
     ? await request<Quote>('checkouts/' + encodeURIComponent(id))
-    : await request<Quote>('checkouts', { productId: 'studio-hour' })
+    : await request<Quote>('checkouts', { productId })
   // Save the checkout before the buyer can submit, including across a lost order response.
   sessionStorage.setItem(key, quote.checkoutId)
   return quote.orderId ? request<Order>('orders/' + quote.orderId) : quote
 }
 
-export default function OrderReview({ buyerId }: { buyerId: string }) {
-  const key = 'studio-hour:checkout:' + buyerId
+export default function OrderReview({ buyerId, product }: { buyerId: string; product: Product }) {
+  const key = product.id + ':checkout:' + buyerId
   const initial = useRef<Promise<Review> | null>(null)
   const [review, setReview] = useState<Review>()
   const [busy, setBusy] = useState(false)
@@ -40,13 +41,13 @@ export default function OrderReview({ buyerId }: { buyerId: string }) {
 
   useEffect(() => {
     let active = true
-    initial.current ??= resume(key)
+    initial.current ??= resume(key, product.id)
     initial.current.then(
       result => { if (active) setReview(result) },
       cause => { if (active) setError(cause.message) },
     )
     return () => { active = false }
-  }, [key])
+  }, [key, product.id])
 
   useEffect(() => {
     if (!review || 'status' in review) return
@@ -104,7 +105,7 @@ export default function OrderReview({ buyerId }: { buyerId: string }) {
         <p className="mt-4">Loading checkout…</p>
       ) : 'status' in review ? (
         <>
-          <Payment key={review.orderId} buyerId={buyerId} order={review} restart={restart} />
+          <Payment key={review.orderId} buyerId={buyerId} order={review} restart={restart} repeatable={product.repeatable} />
           <p className="mt-2 break-all text-xs text-stone-500">Order {review.orderId}</p>
         </>
       ) : (

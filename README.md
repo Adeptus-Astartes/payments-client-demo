@@ -1,8 +1,10 @@
 # Payments client demo
 
 This Next.js app uses Better Auth and PostgreSQL for email and password
-authentication. Select the studio session on `/` and sign in to review its
-price. **Create order** saves the order and displays its ID and status.
+authentication. Browse 12 game items on `/`. Select **Buy** and sign in or register
+to review the selected item. Gold, gems and boosters offer **Buy again** after
+payment. Skins, weapons and ad removal are one-time purchases per account.
+**Create order** saves the order and displays its ID and status.
 **Pay** submits a sandbox payment. No card is charged.
 
 ## Local development
@@ -92,18 +94,19 @@ can invalidate outstanding tokens. There is no browser token endpoint.
 ## Checkout and orders
 
 Start the Spring service with its PostgreSQL database and configured rate
-limiter. Spring applies the catalog and reservation migrations at startup. The migration seeds one
-hour of studio time at 4900 USD cents. Configure JWT signing as above.
+limiter. Spring applies the catalog and reservation migrations at startup.
+Migration V7 seeds the shop and V8 adds the Bramblehold names. Keep display prices in `src/lib/catalog.ts` in sync
+with Spring. Configure JWT signing as above.
 The public product link has no embedded price. Checkout requires both servers.
 
 | Next.js route | Spring route | Request or result |
 | --- | --- | --- |
-| `POST /api/checkouts` | `POST /v1/checkouts` | Send `{"productId":"studio-hour"}` for a 30-minute price quote. |
+| `POST /api/checkouts` | `POST /v1/checkouts` | Send `{"productId":"coins-500"}` for a 30-minute price quote. |
 | `GET /api/checkouts/{id}` | `GET /v1/checkouts/{id}` | Resume the quote and find an existing order ID. |
 | `POST /api/orders` | `POST /v1/orders` | Send only `{"checkoutId":"<uuid>"}`. Retries return the same order ID. |
 | `GET /api/orders/{id}` | `GET /v1/orders/{id}` | Read the buyer's description, total in minor units, currency, expiry and order status. |
 
-The tab stores the server-issued checkout ID in session storage per buyer
+The tab stores the server-issued checkout ID in session storage per buyer and item
 before order submission. Reloading recovers the order even if its first
 response was lost. A new tab can start a separate checkout. Expired quotes
 require a fresh price review. Payment idempotency keys are independent of

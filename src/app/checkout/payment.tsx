@@ -1,18 +1,19 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { resumeLogin } from '../../lib/catalog'
 import { CheckoutState as State } from '../../lib/checkout-status'
 import type { Order } from '../../lib/orders'
 import { submitPayment, watchPayment } from './payment-client'
 import StripeCard from './stripe-card'
 import { formatPrice } from './price'
 
-type Props = { buyerId: string; order: Order; restart: () => void }
+type Props = { buyerId: string; order: Order; restart: () => void; repeatable: boolean }
 
 const button = 'mt-4 w-full rounded-xl bg-stone-900 px-4 py-3 font-medium text-white hover:bg-stone-800 disabled:opacity-60'
 const errors: Record<string, string> = {
   STALE_QUOTE: 'The quote expired or changed. Review the current price before paying.',
-  INVENTORY_UNAVAILABLE: 'This session is no longer available.',
+  INVENTORY_UNAVAILABLE: 'This item is no longer available.',
   IDEMPOTENCY_KEY_REUSED: 'This payment reference belongs to another order. Check your order before continuing.',
   ORDER_CLOSED: 'This order is closed. Refresh to see its current status.',
   NOT_FOUND: 'This order is unavailable.',
@@ -21,7 +22,7 @@ const errors: Record<string, string> = {
   UNKNOWN: 'Payment submission could not be confirmed. Retry to recover the same payment.',
 }
 
-export default function Payment({ buyerId, order, restart }: Props) {
+export default function Payment({ buyerId, order, restart, repeatable }: Props) {
   const [state, setState] = useState<State>(order.status === State.PENDING && order.paymentId ? State.CREATING : order.status)
   const [payment, setPayment] = useState(() => order.paymentId && order.status === State.PENDING
     ? { paymentId: order.paymentId, statusUrl: '/api/payments/' + order.paymentId }
@@ -31,7 +32,7 @@ export default function Payment({ buyerId, order, restart }: Props) {
   const submitting = useRef(false)
 
   useEffect(() => {
-    if (state === State.UNAUTHENTICATED) window.location.replace('/login?next=checkout')
+    if (state === State.UNAUTHENTICATED) resumeLogin()
     if (state !== State.PAYABLE || error === 'UNKNOWN') return
     const delay = Date.parse(order.expiresAt) - Date.now()
     const timer = setTimeout(() => setState(State.EXPIRED), Math.max(0, delay))
@@ -67,7 +68,18 @@ export default function Payment({ buyerId, order, restart }: Props) {
     }
   }
 
-  if (state === State.PAID) return <p className="mt-5 font-medium text-emerald-700">Paid</p>
+  if (state === State.PAID) return (
+    <>
+      <p className="mt-5 font-medium text-emerald-700">{repeatable ? 'Paid' : 'Paid · Already purchased'}</p>
+      {repeatable && <button className={button} onClick={restart}>Buy again</button>}
+    </>
+  )
+  if (error === 'PURCHASE_EXISTS') return (
+    <>
+      <p className="mt-4">You already started a purchase for this item.</p>
+      <button className={button} onClick={restart}>View purchase</button>
+    </>
+  )
   if (state === State.REVIEW) return <p className="mt-5">Payment under review. Do not pay again.</p>
   if (state === State.UNAUTHENTICATED) return <p className="mt-5">Sign in to continue.</p>
   if (state === State.PENDING && payment && process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY?.startsWith('pk_test_')) {

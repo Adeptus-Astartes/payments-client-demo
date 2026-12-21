@@ -3,13 +3,16 @@
 import Link from 'next/link'
 import { useState, type FormEvent } from 'react'
 
-type Props = { register: boolean; checkout: boolean }
+import { authQuery, checkoutUrl, type Product } from '../lib/catalog'
+import ItemArt from './item-art'
 
-export default function AuthForm({ register, checkout }: Props) {
+type Props = { register: boolean; checkout: boolean; product?: Product }
+
+export default function AuthForm({ register, checkout, product }: Props) {
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
   const title = register ? 'Create account' : 'Sign in'
-  const alternate = (register ? '/login' : '/register') + (checkout ? '?next=checkout' : '')
+  const alternate = (register ? '/login' : '/register') + (checkout ? authQuery(product) : '')
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -33,7 +36,7 @@ export default function AuthForm({ register, checkout }: Props) {
         }),
       })
       if (result.ok) {
-        window.location.replace(checkout ? '/checkout' : '/account')
+        window.location.replace(checkout ? checkoutUrl(product) : '/account')
         return
       }
       if (result.status === 429) setError('Too many attempts. Wait a minute and try again.')
@@ -48,8 +51,13 @@ export default function AuthForm({ register, checkout }: Props) {
 
   return (
     <section className="w-full max-w-sm rounded-2xl bg-white p-6 text-stone-900 shadow-sm">
+      <Link href="/" className="mb-4 block text-sm text-amber-900">← Village shop</Link>
+      {product && <div className="mb-5 flex items-center gap-3 rounded-xl p-3" style={{ backgroundColor: product.color }}>
+        <div className="h-14"><ItemArt item={product} /></div>
+        <div><strong>{product.name}</strong><p className="text-sm">{product.detail}</p></div>
+      </div>}
       <h1 className="text-2xl font-semibold">{title}</h1>
-      {checkout && <p className="mt-1 text-sm text-stone-600">Continue to your checkout</p>}
+      {checkout && <p className="mt-1 text-sm text-stone-600">Continue to checkout with your account</p>}
       <form method="post" onSubmit={submit} className="mt-6 space-y-4 text-sm">
         {register && (
           <label className="block">

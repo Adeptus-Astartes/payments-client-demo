@@ -9,8 +9,8 @@ export default async function Account() {
       <h1 className="text-2xl font-semibold">Your account</h1>
       <p className="mt-4 wrap-anywhere">{user.name}</p>
       <p className="wrap-anywhere text-sm text-stone-600">{user.email}</p>
-      <Link href="/checkout" className="mt-6 block rounded-xl bg-stone-900 p-3 text-center font-medium text-white hover:bg-stone-800">
-        Go to checkout
+      <Link href="/" className="mt-6 block rounded-xl bg-stone-900 p-3 text-center font-medium text-white hover:bg-stone-800">
+        Visit village shop
       </Link>
       <SignOut />
     </section>

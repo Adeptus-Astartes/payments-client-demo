@@ -35,6 +35,18 @@ function sessionCookie(response) {
   return cookie.split(';')[0]
 }
 
+test('guest shop and registration keep the selected item', async () => {
+  const shop = await (await page('/')).text()
+  assert.equal((shop.match(/<article /g) ?? []).length, 12)
+  const login = '/login?next=checkout&item=xp-boost'
+  const response = await page('/checkout?item=xp-boost')
+  assert.equal(response.status, 307)
+  assert.equal(response.headers.get('location'), login)
+  assert.match(await (await page(login)).text(), /register\?next=checkout&amp;item=xp-boost/)
+  assert.match(await (await page('/register?next=checkout&item=xp-boost')).text(), /Valor Elixir/)
+  assert.equal((await page('/checkout?item=unknown')).status, 404)
+})
+
 test('checkout and account require a session', async () => {
   for (const [path, destination] of [['/checkout', '/login?next=checkout'], ['/account', '/login']]) {
     const response = await page(path)
@@ -53,6 +65,8 @@ test('registration, payment routes, session revocation and expiry', async t => {
   assert.equal((await post('sign-up/email', { ...buyer, password: 'short' })).status, 400)
   assert.equal((await post('sign-up/email', { ...buyer, name: '  ' })).status, 400)
   const cookie = sessionCookie(await post('sign-up/email', buyer))
+  assert.equal((await page('/register?next=checkout&item=xp-boost', cookie)).headers.get('location'),
+    '/checkout?item=xp-boost')
   const { rows } = await db.query('SELECT "userId", password FROM accounts')
   assert.equal(rows.length, 1)
   assert.match(rows[0].userId, /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/)

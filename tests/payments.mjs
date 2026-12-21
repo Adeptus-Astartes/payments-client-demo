@@ -6,6 +6,7 @@ import { createServer } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Client } from 'pg'
 import { submitPayment, watchPayment } from '../src/app/checkout/payment-client.ts'
+import { products } from '../src/lib/catalog.ts'
 import { paymentRequest } from '../src/lib/payments.ts'
 
 // Exercise the real Spring resource server. Only the unrelated limiter is stubbed.
@@ -52,6 +53,10 @@ export async function verifyPayments(identity, token, owner, cookie) {
       const health = await fetch(base + '/actuator/health').catch(() => null)
       if (health?.ok) break
       await delay(200)
+    }
+    for (const item of products) {
+      const row = await db.query('SELECT description, unit_minor, currency, single_purchase FROM products WHERE id = $1', [item.id])
+      assert.deepEqual(row.rows, [{ description: item.name + ' · ' + item.detail, unit_minor: String(item.cents), currency: 'USD', single_purchase: !item.repeatable }])
     }
     const { payment, order } = await seedPayment(db, owner)
     const foreign = await seedPayment(db, randomUUID())
@@ -136,7 +141,7 @@ async function verifyOrders(db, cookie, buyer, foreignOrder) {
     body: JSON.stringify(body),
   })
   const get = path => fetch(origin + '/api/' + path, { headers: { cookie } })
-  const product = { productId: 'studio-hour' }
+  const product = { productId: 'coins-500' }
   assert.equal((await post('checkouts', product, { cookie: '' })).status, 401)
   assert.equal((await post('checkouts', product, { origin: 'https://other.invalid' })).status, 403)
   assert.equal((await post('checkouts', { ...product, totalMinor: 1 })).status, 400)
@@ -144,7 +149,7 @@ async function verifyOrders(db, cookie, buyer, foreignOrder) {
   assert.equal(start.status, 201)
   const quote = await start.json()
   assert.equal(quote.orderId, null)
-  assert.equal(quote.totalMinor, 4900)
+  assert.equal(quote.totalMinor, 199)
   assert.equal(quote.currency, 'USD')
   const checkout = { checkoutId: quote.checkoutId }
   assert.equal((await post('orders', { ...checkout, userId: buyer })).status, 400)
@@ -152,7 +157,7 @@ async function verifyOrders(db, cookie, buyer, foreignOrder) {
   assert.equal((await get('orders/' + foreignOrder)).status, 404)
 
   // A new catalog price must not alter a quote the buyer has already seen.
-  await db.query("UPDATE products SET unit_minor = 5100 WHERE id = 'studio-hour'")
+  await db.query("UPDATE products SET unit_minor = 249 WHERE id = 'coins-500'")
   const first = await post('orders', checkout)
   assert.equal(first.status, 200)
   await first.body.cancel()
@@ -162,15 +167,15 @@ async function verifyOrders(db, cookie, buyer, foreignOrder) {
   const summary = await get('orders/' + orderId)
   assert.match(summary.headers.get('cache-control'), /no-store/)
   assert.deepEqual(await summary.json(), {
-    orderId, description: 'Studio session, 1 hour', totalMinor: 4900, currency: 'USD',
+    orderId, description: 'Raider’s Purse · 500 Gold', totalMinor: 199, currency: 'USD',
     expiresAt: quote.expiresAt, status: 'PAYABLE', paymentId: null,
   })
   const saved = await db.query('SELECT user_id, line_items FROM orders WHERE checkout_id = $1', [quote.checkoutId])
   assert.equal(saved.rowCount, 1)
   assert.equal(saved.rows[0].user_id, buyer)
-  assert.equal(saved.rows[0].line_items[0].unitMinor, 4900)
+  assert.equal(saved.rows[0].line_items[0].unitMinor, 199)
   const fresh = await (await post('checkouts', product)).json()
-  assert.equal(fresh.totalMinor, 5100)
+  assert.equal(fresh.totalMinor, 249)
   const current = await (await post('orders', { checkoutId: fresh.checkoutId })).json()
   return { payable: orderId, current: current.orderId }
 }
@@ -211,7 +216,7 @@ async function verifySubmission(db, cookie, buyer, orderId) {
     const rows = await db.query(`SELECT p.id FROM payments p
       JOIN provider_operations op ON op.payment_id = p.id AND op.operation = 'CREATE'
       JOIN product_reservations r ON r.order_id = p.order_id
-      WHERE p.order_id = $1 AND p.amount_minor = 5100 AND p.environment = 'SANDBOX'`, [orderId])
+      WHERE p.order_id = $1 AND p.amount_minor = 249 AND p.environment = 'SANDBOX'`, [orderId])
     assert.deepEqual(rows.rows, [{ id: accepted.paymentId }])
 
     const states = []
