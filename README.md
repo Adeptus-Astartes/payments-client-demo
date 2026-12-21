@@ -1,5 +1,7 @@
 # Payments client demo
 
+![Bramblehold village shop on a desktop monitor and phone, showing the Royal Hoard offer and item grid](docs/screenshots/storefront.jpg)
+
 This Next.js app uses Better Auth and PostgreSQL for email and password
 authentication. Browse 12 game items on `/`. Select **Buy** and sign in or register
 to review the selected item. Gold, gems and boosters offer **Buy again** after
